@@ -607,22 +607,83 @@ Item {
         id: dailyWindow
         mainTarget: homeMain
         haveControl: false
-        content: QListView {
-            id: dailyView
-            x: 24
-            y: 128
-            width: dailyWindow.width - 32
-            height: dailyWindow.height - 128
-            model: MusicApi.personalRadar
-            onCountChanged: if (count === 0) scrollTop()   // 重新打开时回到顶部
-            clip: true
-            topMargin: 8
-            bottomMargin: 24
 
-            onClicked: (index) => MusicApi.playSong(model.get(index))
+        content: Item {
+            id: dailyContent
+            width: dailyWindow.width
+            height: dailyWindow.height
 
-            // 私人雷达只有一页（page > 1 直接回空表），不翻页
-            onEnded: isEnd = true
+            // 全部加入播放列表；play=true 时从新加入的第一首开始播放
+            function playAll(play: bool): void {
+                const total = MusicApi.personalRadar.count
+                if (total === 0) {
+                    Options.warned("推荐歌曲还没加载", 0)
+                    return
+                }
+                const rows = []
+                for (let i = 0; i < total; i++) {
+                    const item = MusicApi.personalRadar.get(i)
+                    const path = item ? (item.hash || item.songId || item.id) : ""
+                    if (!path)
+                        continue
+                    rows.push({ name: item.title, path: path,
+                                artist: item.artist, source: item.source >= 0 ? item.source : dailyWindow.songSource })
+                }
+                const added = rows.length > 0 ? Options.queue.appendBatch(rows) : 0
+                if (added === 0) {
+                    Options.warned("推荐歌曲都已在播放列表中", 0)
+                } else {
+                    Options.warned("已加入播放列表 " + added + " 首", 1)
+                    if (play) Playback.playIndex(Options.queue.count - added)
+                }
+            }
+
+            Row {
+                id: dailyControlRow
+                x: 136
+                y: 88
+                height: 36
+                spacing: 8
+                QButton {
+                    height: 36; width: 108
+                    radius: Style.labelRadius
+                    iconCharacter: "\uf00e"
+                    text: "播放全部"
+                    tipText: "播放全部推荐歌曲"
+                    shadowEnabled: false
+                    buttonColor: Theme.themeColor
+                    textColor: Theme.fullColor
+                    iconColor: Theme.fullColor
+                    onClicked: dailyContent.playAll(true)
+                }
+                SButton {
+                    width: 36
+                    height: 36
+                    radius: Style.labelRadius
+                    iconCharacter: "\uf095"
+                    buttonColor: Theme.sideColor
+                    tipText: "全部加入播放列表"
+                    onClicked: dailyContent.playAll(false)
+                }
+            }
+
+            QListView {
+                id: dailyView
+                x: 24
+                y: 128
+                width: dailyWindow.width - 32
+                height: dailyWindow.height - 128
+                model: MusicApi.personalRadar
+                onCountChanged: if (count === 0) scrollTop()   // 重新打开时回到顶部
+                clip: true
+                topMargin: 8
+                bottomMargin: 24
+
+                onClicked: (index) => MusicApi.playSong(model.get(index))
+
+                // 私人雷达只有一页（page > 1 直接回空表），不翻页
+                onEnded: isEnd = true
+            }
         }
     }
 

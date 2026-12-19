@@ -57,6 +57,29 @@ Item {
         animeOutList[animeType].running = true;
         Options.exitIndex -= 1;
     }
+    // 全部加入播放列表；play=true 时从新加入的第一首开始播放
+    function playAll(play: bool): void {
+        const total = MusicApi.playlistSong.count
+        if (total === 0) {
+            Options.warned("还没有加载歌曲", 0)
+            return
+        }
+        const rows = []
+        for (let i = 0; i < total; i++) {
+            const item = MusicApi.playlistSong.get(i)
+            if (!item || !item.hash)
+                continue
+            rows.push({ name: item.title, path: item.hash,
+                        artist: item.artist, source: item.source >= 0 ? item.source : root.songSource })
+        }
+        const added = rows.length > 0 ? Options.queue.appendBatch(rows) : 0
+        if (added === 0) {
+            Options.warned("这些歌曲都已在播放列表中", 0)
+        } else {
+            Options.warned("已加入播放列表 " + added + " 首", 1)
+            if (play) Playback.playIndex(Options.queue.count - added)
+        }
+    }
     Connections {
         target: Options
         enabled: root.visible
@@ -343,20 +366,16 @@ Item {
             height: 36
             spacing: 8
             QButton {
-                height: 36; width: 96
+                height: 36; width: 108
                 radius: Style.labelRadius
                 iconCharacter: "\uf00e"
-                text: "播放"
+                text: "播放全部"
+                tipText: "播放本歌单全部歌曲"
                 shadowEnabled: false
                 buttonColor: Theme.themeColor
                 textColor: Theme.fullColor
                 iconColor: Theme.fullColor
-                onClicked: {
-                    const song = MusicApi.playlistSong.get(0);
-                    if (!song || !song.hash)
-                        return;   // 曲目还没加载出来：别拿 undefined 去请求
-                    MusicApi.playSong(song)
-                }
+                onClicked: root.playAll(true)
             }
             SButton {
                 width: 36
@@ -365,26 +384,7 @@ Item {
                 iconCharacter: "\uf095"
                 buttonColor: Theme.sideColor
                 tipText: "全部加入播放列表"
-                onClicked: {
-                    const total = MusicApi.playlistSong.count
-                    if (total === 0) {
-                        Options.warned("还没有加载歌曲", 0)
-                        return
-                    }
-                    const rows = []
-                    for (let i = 0; i < total; i++) {
-                        const item = MusicApi.playlistSong.get(i)
-                        if (!item || !item.hash)
-                            continue
-                        rows.push({ name: item.title, path: item.hash,
-                                    artist: item.artist, source: item.source || root.songSource })
-                    }
-                    const added = rows.length > 0 ? Options.queue.appendBatch(rows) : 0
-                    if (added === 0)
-                        Options.warned("这些歌曲都已在播放列表中", 0)
-                    else
-                        Options.warned("已加入播放列表 " + added + " 首", 1)
-                }
+                onClicked: root.playAll(false)
             }
             SButton {
                 id: favoriteButton
