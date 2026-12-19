@@ -610,6 +610,19 @@ QScrollView {
                 padding: 0
 
                 SettingItemCard {
+                    label: "启动页面"
+                    tip: "启动应用时默认打开的页面"
+                    QDrop {
+                        // 下标与侧边栏导航一致：0 推荐 / 1 分类 / 2 收藏 / 3 本地 / 4 下载 / 5 账户
+                        choice: Config.startPage
+                        model: ["推荐", "分类", "收藏", "本地", "下载", "账户"]
+                        onTransformed: (choiced) => {
+                            Config.startPage = choiced
+                        }
+                    }
+                }
+
+                SettingItemCard {
                     label: "打开欢迎界面"
                     tip: "重新打开用于第一次打开应用快速设置的指引界面"
                     QButton {

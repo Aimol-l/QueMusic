@@ -74,6 +74,8 @@ Window {
             settingsView.sourceComponent = null;
             settingsView.source = "qrc:/QueMusic/layout/StartApp.qml";
             settingsView.active = true;
+        } else {
+            window.applyStartPage();
         }
 
         Qt.callLater(function() {
@@ -129,6 +131,16 @@ Window {
             MusicApi.searchSongs(text, MusicApi.nowIndex, 1, 20);
         Options.reSearch();
         Options.exitIndex = 1;
+    }
+
+    // 启动页设置：按设置的默认页面打开（0=推荐，本就是默认首页，无需切换；越界值防御性忽略）。
+    // 与侧边栏点击同一路径：indexed() 负责选中条动画与对应页面的加载副作用（如分类页拉取数据）
+    function applyStartPage(): void {
+        const choice = Config.startPage;
+        if(choice <= 0 || choice > 5)
+            return;
+        sidebar.indexed(choice);
+        mainContent.contentIndexed(choice);
     }
 
     onClosing: (close) => {
@@ -656,6 +668,7 @@ Window {
             settingsView.source = "";
             sourceComponent = setWidget;
             Config.isFirst = false;
+            window.applyStartPage();
         }
     }
 

@@ -53,6 +53,8 @@ public:
 // 事实源在 GlobalShortcutManager::actions()，缺省条目回退默认键位且启用
 // closeToManage（关闭主窗口后驻留托盘）：默认开——关窗按 lightweightLevel 驻留后台；
 // 关闭则关窗退出整个应用（多进程下 daemon + UI 一同退出）。
+// startPage（启动默认页面）：与侧边栏导航下标一致——0 推荐 / 1 分类 / 2 收藏 / 3 本地 /
+// 4 下载 / 5 账户，main.qml 启动时据此切页
 #define QUE_MUSIC_OPTIONS(set) \
     set(bool, closeToManage, true) \
     set(int, lightweightLevel, LightweightLevel::High) \
@@ -66,6 +68,7 @@ public:
     set(int, winW, 0) \
     set(int, winH, 0) \
     set(bool, autoUpdate, false) \
+    set(int, startPage, 0) \
     set(QStringList, searchList, QStringList()) \
     set(bool, openShortCut, true) \
     set(bool, openOsHotkey, false) \
