@@ -602,10 +602,12 @@ QScrollView {
             width: page.standWidth
             color: page.cardColor
             radius: Style.cubeRadius
+            // 活绑定跟随 SettingsItemVisibleCard 的展开/收起动画（模式同 PlayerSettingsPage 的在线音乐缓存组）
+            height: appGroupCol.height
             Column {
+                id: appGroupCol
                 width: parent.width
                 padding: 0
-                Component.onCompleted: parent.height = height
 
                 SettingItemCard {
                     label: "打开欢迎界面"
@@ -664,13 +666,81 @@ QScrollView {
                     }
                 }
 
+                // —— 关窗驻留（原「最小化托盘」）：总开关 + 轻量程度四档 + 延迟变档 ——
                 SettingItemCard {
-                    label: "最小化托盘"
-                    tip: "开启后点击关闭按钮将隐藏窗口（任务栏不再显示），可从托盘图标恢复或退出"
+                    label: "关闭主窗口后驻留托盘"
+                    tip: "开启后点击关闭按钮驻留后台，驻留方式由「轻量程度」决定；关闭后点击关闭按钮将退出整个应用"
                     QSwitch {
                         letRight: true
                         switchTrue: Config.closeToManage
                         onToggled: Config.closeToManage = !Config.closeToManage
+                    }
+                }
+
+                SettingsItemVisibleCard {
+                    label: "轻量程度"
+                    // 档位说明随选择变化：从「重开最快」到「占用极小但重开有延迟」
+                    tip: ["重开最快（瞬时恢复），后台内存占用最多",
+                          "销毁窗口、后台保留进程，重开较快",
+                          "关窗后进程换新（退出并预热替补），重开较快且后台内存干净",
+                          "关窗后完全退出，后台占用极小，但重新打开窗口会有明显延迟"][Config.lightweightLevel]
+                    display: Config.closeToManage
+                    Behavior on height { NumberAnimation { duration: 320; easing.type: Easing.OutExpo } }
+                    QDrop {
+                        choice: Config.lightweightLevel
+                        model: ["无", "低", "高", "极高"]
+                        onTransformed: (choiced) => {
+                            Config.lightweightLevel = choiced
+                            // 变档目标必须严格大于当前档位：抬高档位后目标非法时钳到当前+1（≤极高）
+                            if (Config.escalationTargetLevel <= choiced)
+                                Config.escalationTargetLevel = Math.min(choiced + 1, 3)
+                        }
+                    }
+                }
+
+                SettingsItemVisibleCard {
+                    label: "延迟变档"
+                    tip: "关窗驻留后，若在延迟时间内没有重新打开窗口，再切换到「延迟后进入」的更轻档位"
+                    display: Config.closeToManage && Config.lightweightLevel < 3
+                    Behavior on height { NumberAnimation { duration: 320; easing.type: Easing.OutExpo } }
+                    QSwitch {
+                        letRight: true
+                        switchTrue: Config.escalationEnabled
+                        onToggled: Config.escalationEnabled = !Config.escalationEnabled
+                    }
+                }
+
+                SettingsItemVisibleCard {
+                    label: "变档延迟时间"
+                    tip: "关闭窗口后经过该时长仍未重新打开，才执行变档"
+                    display: Config.closeToManage && Config.lightweightLevel < 3 && Config.escalationEnabled
+                    Behavior on height { NumberAnimation { duration: 320; easing.type: Easing.OutExpo } }
+                    QDrop {
+                        choice: [60, 300, 600, 1800].indexOf(Config.escalationDelaySec)
+                        model: ["1 分钟", "5 分钟", "10 分钟", "30 分钟"]
+                        onTransformed: (choiced) => {
+                            Config.escalationDelaySec = [60, 300, 600, 1800][choiced]
+                        }
+                    }
+                }
+
+                SettingsItemVisibleCard {
+                    label: "延迟后进入"
+                    tip: "变档目标必须比当前「轻量程度」更轻，选项随当前档位过滤"
+                    display: Config.closeToManage && Config.lightweightLevel < 3 && Config.escalationEnabled
+                    Behavior on height { NumberAnimation { duration: 320; easing.type: Easing.OutExpo } }
+                    QDrop {
+                        // 目标档位随当前档位动态过滤：只列出严格更轻的档位（QDrop model 为 var 类型）
+                        property var targetOptions: {
+                            const all = [["低", 1], ["高", 2], ["极高", 3]]
+                            return all.filter(o => o[1] > Config.lightweightLevel)
+                        }
+                        choice: Math.max(0, targetOptions.findIndex(o => o[1] === Config.escalationTargetLevel))
+                        model: targetOptions.map(o => o[0])
+                        onTransformed: (choiced) => {
+                            if (choiced >= 0 && choiced < targetOptions.length)
+                                Config.escalationTargetLevel = targetOptions[choiced][1]
+                        }
                     }
                 }
 

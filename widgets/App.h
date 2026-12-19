@@ -8,6 +8,7 @@
 #include <QRect>
 #include <QSet>
 #include <QString>
+#include <QTimer>
 #include <QWindow>
 #include <QtQmlIntegration/qqmlintegration.h>
 
@@ -45,6 +46,10 @@ public:
     Q_INVOKABLE void showMainWindow();
     Q_INVOKABLE void quit();
 
+    // 预热替补待命（--ui-prewarm 启动的 UI 进程）：不建主窗口、撤 Dock 图标，
+    // 按配置武装延迟变档计时器；被唤起走 AppRaise → showMainWindow
+    void enterPrewarmIdle();
+
     // 字体只影响之后创建的 QML Text，换字体后重建主窗口让界面用上新字体
     Q_INVOKABLE void reloadUi();
 
@@ -63,8 +68,16 @@ private:
     bool hasOtherVisibleWindows() const;
     void watchFloatingWindowsForAutoExit();
     void checkAutoExitAfterFloatingClose();
-    void exitUiToTray();
+    // respawn=false：预热替补延迟自退用，daemon 不得再次拉起替补（防进程无限换血）
+    void exitUiToTray(bool respawn = true);
     void collapseToTray();
+    // 「无」档：仅隐藏主窗口，QML 树原地保留，重开瞬时
+    void hideMainWindow();
+    // 延迟变档计时器：仅在主窗口已收起且目标档位严格大于当前档位时武装；
+    // 窗口恢复显示即取消。设置变更经 Config 信号走到 armEscalationTimer 重新评估
+    int effectiveEscalationTarget() const;
+    void armEscalationTimer();
+    void onEscalationTimerFired();
     // UI 进程退出兜底：撤 Dock 图标 + 外部看门狗强杀（详见 App.cpp 实现注释）
     void armUiExitSafetyNet();
     void onGlobalFontChanged();
@@ -91,6 +104,7 @@ private:
     bool m_closingUi = false;
     bool m_showPending = false;
     bool m_trayTipShown = false;
+    QTimer m_escalationTimer;   // 单发：关窗驻留后延迟升级到更轻档位
 
     bool m_remoteTrayAvailable = true;
     bool m_remoteMediaAvailable = false;

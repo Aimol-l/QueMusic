@@ -12,6 +12,19 @@
 class QQmlEngine;
 class QJSEngine;
 
+// 「轻量程度」档位常量：决定关闭主窗口后的驻留方式，从 0 到 3 内存占用递减、重开延迟递增。
+// 无=仅隐藏窗口（QML 树存活，重开瞬时）；低=销毁窗口进程驻留（重开热重建）；
+// 高=进程换血（退出并由 daemon 拉起预热替补，后台永远干净）；极高=UI 进程退出（现状行为）。
+// 延迟变档的 escalationTargetLevel 必须严格大于 lightweightLevel 才有意义（计时器由活着的
+// UI 进程持有，且档位只能向更轻的方向升级）。
+namespace LightweightLevel
+{
+constexpr int None = 0;
+constexpr int Low = 1;
+constexpr int High = 2;
+constexpr int Ultra = 3;
+}
+
 class Config final : public QObject
 {
     Q_OBJECT
@@ -38,8 +51,14 @@ public:
 // openOsHotkey/osHotkeys（系统全局快捷键）：总开关默认关（参照网易云/QQ音乐，避免静默劫持
 // 系统按键）；键位为 JSON：{"play":{"key":"Ctrl+Alt+P","enabled":true},...}，动作表单一
 // 事实源在 GlobalShortcutManager::actions()，缺省条目回退默认键位且启用
+// closeToManage（关闭主窗口后驻留托盘）：默认开——关窗按 lightweightLevel 驻留后台；
+// 关闭则关窗退出整个应用（多进程下 daemon + UI 一同退出）。
 #define QUE_MUSIC_OPTIONS(set) \
-    set(bool, closeToManage, false) \
+    set(bool, closeToManage, true) \
+    set(int, lightweightLevel, LightweightLevel::High) \
+    set(bool, escalationEnabled, false) \
+    set(int, escalationDelaySec, 60) \
+    set(int, escalationTargetLevel, LightweightLevel::Ultra) \
     set(int, trayLeftClickAction, 1) \
     set(bool, rememberWindow, false) \
     set(int, winX, 0) \

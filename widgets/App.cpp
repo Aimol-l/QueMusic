@@ -17,6 +17,7 @@
 
 #include <QCoreApplication>
 #include <QDebug>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -127,6 +128,18 @@ App::App(QQmlEngine *engine)
     };
     connect(style, &Style::globalFontChanged, this, scheduleFontRefresh);
     connect(style, &Style::fontStyleChanged, this, scheduleFontRefresh);
+
+    // 延迟变档（「轻量程度」配套）：关窗驻留后延迟升级到更轻档位，任何一次窗口
+    // 恢复显示都会取消；驻留期间设置被修改时经 Config 信号重新评估
+    m_escalationTimer.setSingleShot(true);
+    connect(&m_escalationTimer, &QTimer::timeout, this, &App::onEscalationTimerFired);
+    if (Config *config = Config::instance()) {
+        const auto rearm = [this] { armEscalationTimer(); };
+        connect(config, &Config::lightweightLevelChanged, this, rearm);
+        connect(config, &Config::escalationEnabledChanged, this, rearm);
+        connect(config, &Config::escalationDelaySecChanged, this, rearm);
+        connect(config, &Config::escalationTargetLevelChanged, this, rearm);
+    }
 }
 
 App::~App()
@@ -290,8 +303,11 @@ void App::checkAutoExitAfterFloatingClose()
 {
     if (!isUiClient() || m_quitting || m_closingUi || m_window || m_collapsing)
         return;
+    // 低档驻留：主窗口已销毁、浮窗也全关，进程仍按档位常驻，不退出
+    if (Config::instance()->lightweightLevel() == LightweightLevel::Low)
+        return;
     if (!hasOtherVisibleWindows())
-        QTimer::singleShot(0, this, &App::exitUiToTray);
+        QTimer::singleShot(0, this, [this] { exitUiToTray(); });
 }
 
 // UI 进程退出兜底（macOS）：「事件循环退出 → QML 引擎销毁 → 进程结束」链路
@@ -319,7 +335,7 @@ void App::armUiExitSafetyNet()
 #endif
 }
 
-void App::exitUiToTray()
+void App::exitUiToTray(bool respawn)
 {
     if (!isUiClient() || m_quitting || m_closingUi)
         return;
@@ -335,7 +351,10 @@ void App::exitUiToTray()
     }
 
     if (IpcClient::instance()->isConnected()) {
-        IpcClient::instance()->call(IpcMethod::AppUiClosing, {}, 500);
+        // respawn=false：预热替补延迟自退用——daemon 不得再次拉起替补，否则
+        // 「换血 → 延迟自退 → 再换血」会无限循环
+        IpcClient::instance()->call(IpcMethod::AppUiClosing,
+                                    {{QStringLiteral("respawn"), respawn}}, 500);
         IpcClient::instance()->disconnectFromServer();
     }
 
@@ -350,9 +369,11 @@ void App::exitUiToTray()
 
 void App::requestClose()
 {
-    // 全平台统一遵循「最小化到托盘」开关（Config.closeToManage）：
-    // 关闭开关时点窗口关闭直接退出整个应用；开启且托盘可用时收起驻留后台
-    // （多进程退出 UI 释放 QML/GPU 内存并撤掉 macOS Dock 图标与圆点；单进程切 Accessory）。
+    // 全平台统一遵循「关闭主窗口后驻留托盘」开关（Config.closeToManage）：
+    // 关闭开关时点窗口关闭直接退出整个应用；开启且托盘可用时按「轻量程度」驻留后台——
+    //   无=仅隐藏窗口（QML 树存活，重开瞬时）；低=销毁窗口进程驻留（热重建）；
+    //   高=换血（UI 进程退出，daemon 依档位拉起预热替补）；极高=UI 进程退出（现状）。
+    // macOS 各档统一切 Accessory 撤掉 Dock 图标与运行圆点。
     const bool closeToTray = Config::instance()->closeToManage() && trayAvailable();
 
     if (!closeToTray) {
@@ -360,18 +381,40 @@ void App::requestClose()
         return;
     }
 
+    const int level = Config::instance()->lightweightLevel();
+
     if (!isUiClient()) {
+        // 单进程宿主承载播放/托盘，不能退出：无档仅隐藏窗口，其余档位统一钳制为
+        // 「销毁窗口、进程驻留」（与多进程的低档同路径）
+        if (level == LightweightLevel::None)
+            QTimer::singleShot(0, this, &App::hideMainWindow);
+        else
+            QTimer::singleShot(0, this, &App::collapseToTray);
+        return;
+    }
+
+    // MV 窗等浮窗位于 UI 进程内，进程退出/换血会带走它们：此时无论档位一律降级为
+    // 销毁主窗口驻留，浮窗全关后由 checkAutoExitAfterFloatingClose 按档位收尾。
+    // 「无」档只隐藏主窗口，与浮窗互不影响，不受此限制。
+    if (level != LightweightLevel::None && hasOtherVisibleWindows()) {
+        watchFloatingWindowsForAutoExit();
         QTimer::singleShot(0, this, &App::collapseToTray);
         return;
     }
 
-    if (!hasOtherVisibleWindows()) {
-        QTimer::singleShot(0, this, &App::exitUiToTray);
-        return;
+    switch (level) {
+    case LightweightLevel::None:
+        QTimer::singleShot(0, this, &App::hideMainWindow);
+        break;
+    case LightweightLevel::Low:
+        QTimer::singleShot(0, this, &App::collapseToTray);
+        break;
+    case LightweightLevel::High:
+    case LightweightLevel::Ultra:
+    default:
+        QTimer::singleShot(0, this, [this] { exitUiToTray(); });
+        break;
     }
-
-    watchFloatingWindowsForAutoExit();
-    QTimer::singleShot(0, this, &App::collapseToTray);
 }
 
 // 主窗口显隐切换（全局快捷键 mainWindow）：「隐」不是隐藏窗口，而是复用窗口关闭的
@@ -395,6 +438,8 @@ void App::showMainWindow()
         m_showPending = true;
         return;
     }
+    // 窗口恢复显示即取消「延迟变档」：用户回来了，驻留降级作废
+    m_escalationTimer.stop();
     if (m_window) {
 #if defined(Q_OS_MACOS)
         // 主窗口可见即恢复常规应用形态（Dock 图标回归并激活应用）
@@ -416,7 +461,11 @@ void App::showMainWindow()
         return;
     }
 
+    // 热重建/冷启动共用此处；耗时打点用于对比「轻量程度」各档的重开成本
+    QElapsedTimer createClock;
+    createClock.start();
     QObject *object = m_component->create();
+    qInfo() << "[App][生命周期] main.qml 重建耗时" << createClock.elapsed() << "ms";
     m_window = qobject_cast<QQuickWindow *>(object);
     if (!m_window) {
         delete object;
@@ -511,8 +560,11 @@ void App::collapseToTray()
             QTimer::singleShot(0, this, &App::showMainWindow);
             return;
         }
-        if (isUiClient() && !m_quitting && !m_closingUi && !m_window && !hasOtherVisibleWindows()) {
-            QTimer::singleShot(0, this, &App::exitUiToTray);
+        // 仅极高档保持「无浮窗即退出 UI 进程」的现状；低档驻留（热重建换速度）、
+        // 高档浮窗场景由 checkAutoExitAfterFloatingClose 在浮窗全关后收尾
+        if (isUiClient() && !m_quitting && !m_closingUi && !m_window && !hasOtherVisibleWindows()
+            && Config::instance()->lightweightLevel() == LightweightLevel::Ultra) {
+            QTimer::singleShot(0, this, [this] { exitUiToTray(); });
             return;
         }
 #if defined(Q_OS_MACOS)
@@ -526,6 +578,8 @@ void App::collapseToTray()
             if (!m_window && !m_collapsing)
                 trimMemory();
         });
+        // 收起完成：按设置武装「延迟变档」计时器（档位/目标非法时内部自行取消）
+        armEscalationTimer();
     });
     window->deleteLater();
 
@@ -540,6 +594,94 @@ void App::collapseToTray()
                             QStringLiteral("已最小化到系统托盘，点击托盘图标可恢复"));
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// 「轻量程度」四档与延迟变档
+
+// 「无」档：仅隐藏主窗口。QML 树与 GPU 资源原地保留，重开走 showMainWindow 的
+// 可见分支（showNormal）瞬时恢复；m_window 保持非空，浮窗自动退出逻辑亦不会误触发。
+void App::hideMainWindow()
+{
+    if (!m_window || m_collapsing)
+        return;
+
+    saveWindow();
+    m_window->hide();
+#if defined(Q_OS_MACOS)
+    // 与其余档位统一：窗口不在就撤掉 Dock 图标与运行圆点（Accessory）
+    if (trayAvailable())
+        MacAppLifecycle::setDockIconVisible(false);
+#endif
+    armEscalationTimer();
+}
+
+// 预热替补待命（--ui-prewarm）：进程已完成 IPC 握手与快照水合但不建主窗口，
+// 撤掉 macOS Dock 图标进入无窗口待命；被唤起走 AppRaise → showMainWindow（建窗口
+// 时切回 Regular）。若延迟变档配置有效（目标只可能是极高），到期后静默自退且
+// respawn=false，daemon 不再替补，进程链到此终止。
+void App::enterPrewarmIdle()
+{
+#if defined(Q_OS_MACOS)
+    MacAppLifecycle::setDockIconVisible(false);
+#endif
+    qInfo() << "[App][生命周期] 预热替补就绪（无主窗口待命）";
+    armEscalationTimer();
+}
+
+// 变档目标有效性判定：变档关闭 / 目标未严格大于当前档位（设置可能在驻留期间被改）
+// 时返回 -1。单进程宿主不能退出，高/极高档钳制为低（仅销毁窗口驻留）。
+int App::effectiveEscalationTarget() const
+{
+    const Config *config = Config::instance();
+    if (!config || !config->escalationEnabled())
+        return -1;
+    int target = config->escalationTargetLevel();
+    if (!isUiClient())
+        target = qMin(target, static_cast<int>(LightweightLevel::Low));
+    if (target <= config->lightweightLevel())
+        return -1;
+    return target;
+}
+
+void App::armEscalationTimer()
+{
+    if (effectiveEscalationTarget() < 0 || m_quitting || m_closingUi || m_collapsing) {
+        m_escalationTimer.stop();
+        return;
+    }
+    // 主窗口仍可见（含最小化）时不武装；「无」档的隐藏窗口视为已收起
+    if (m_window && m_window->isVisible()) {
+        m_escalationTimer.stop();
+        return;
+    }
+    m_escalationTimer.start(qMax(1, Config::instance()->escalationDelaySec()) * 1000);
+}
+
+void App::onEscalationTimerFired()
+{
+    if (m_quitting || m_closingUi || m_collapsing)
+        return;
+    const int target = effectiveEscalationTarget();
+    if (target < 0)
+        return;
+
+    qInfo() << "[App][生命周期] 延迟变档触发: 档位" << Config::instance()->lightweightLevel()
+            << "->" << target;
+
+    if (target == LightweightLevel::Low) {
+        // 无 → 低：销毁 QML 树、进程驻留（多进程与单进程同路径）
+        QTimer::singleShot(0, this, &App::collapseToTray);
+        return;
+    }
+    // 高 / 极高：退出 UI 进程（daemon 按当前档位决定是否拉预热替补）。
+    // 单进程已在 effectiveEscalationTarget 钳制为低，不会走到这里。
+    if (hasOtherVisibleWindows()) {
+        // MV 窗等浮窗还开着：推迟到浮窗全部关闭后再退出
+        watchFloatingWindowsForAutoExit();
+        return;
+    }
+    QTimer::singleShot(0, this, [this] { exitUiToTray(); });
 }
 
 void App::quit()

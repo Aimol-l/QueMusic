@@ -254,19 +254,38 @@ void DaemonHost::showUi()
         return;
     m_uiLaunchClock.start();
 
+    launchUiProcess({QStringLiteral("--ui")});
+}
+
+// 拉起预热替补 UI 进程（轻量程度=高的换血路径）：旧 UI 进程 AppUiClosing 退出时，
+// 立即 startDetached 一个 --ui-prewarm 替补在后台完成冷启动链（QApplication/QQmlEngine/
+// 单例/IPC 握手），此后托盘唤起走 AppRaise 热重建。与 showUi 共用 m_uiLaunchClock 防抖：
+// 替补 AppHello 握手成功即解除，期间到达的唤起请求直接忽略（替补本就绪等着被唤起）。
+void DaemonHost::spawnPrewarmUi()
+{
+    if (m_quitting)
+        return;
+    if (m_uiLaunchClock.isValid() && m_uiLaunchClock.elapsed() < kUiLaunchPendingMs)
+        return;
+    m_uiLaunchClock.start();
+    launchUiProcess({QStringLiteral("--ui"), QStringLiteral("--ui-prewarm")});
+}
+
+void DaemonHost::launchUiProcess(const QStringList &extraArgs)
+{
     const QString exe = QCoreApplication::applicationFilePath();
     // daemon 可能运行在无头环境（CI offscreen / 后台服务）下，QT_QPA_PLATFORM 若随之
     // 传给 UI 进程，QWK 的 CocoaWindowContext 会拿到 offscreen 平台的合成 winId，
     // 在 ensureWindowProxy 里 [NSView* 1 class] 直接段错误；UI 进程必须以默认平台插件启动
     QProcess uiProcess;
     uiProcess.setProgram(exe);
-    uiProcess.setArguments({QStringLiteral("--ui")});
+    uiProcess.setArguments(extraArgs);
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.remove(QStringLiteral("QT_QPA_PLATFORM"));
     uiProcess.setProcessEnvironment(env);
     qint64 pid = 0;
     if (!uiProcess.startDetached(&pid)) {
-        qWarning() << "[DaemonHost] Failed to launch UI client:" << exe;
+        qWarning() << "[DaemonHost] Failed to launch UI client:" << exe << extraArgs;
         m_uiLaunchClock.invalidate();
         return;
     }
@@ -477,6 +496,13 @@ void DaemonHost::onRequestReceived(QLocalSocket *client, qint64 id,
         }
         if (id != 0)
             m_server->sendResponse(client, id, true);
+        // 轻量程度=高的换血：旧 UI 进程退出时立即拉起预热替补，其后台完成冷启动链，
+        // 下次唤起走 AppRaise 热重建。respawn=false 是预热替补自身的延迟自退，不得
+        // 再次替补，否则「换血 → 自退 → 再换血」无限循环。
+        const bool respawn = params.value(QStringLiteral("respawn")).toBool(true);
+        if (respawn && m_config
+            && m_config->lightweightLevel() == LightweightLevel::High)
+            spawnPrewarmUi();
         return;
     }
 

@@ -461,7 +461,13 @@ static int runUiClient(int argc, char *argv[], const LaunchOptions &launch)
         });
     }
 
-    App::instance()->showMainWindow();
+    if (launch.uiPrewarm) {
+        // 预热替补（轻量程度=高的换血）：冷启动链在此走完但不建主窗口，撤 Dock 图标
+        // 待命；此后托盘/快捷键唤起经 daemon AppRaise → showMainWindow 热重建
+        App::instance()->enterPrewarmIdle();
+    } else {
+        App::instance()->showMainWindow();
+    }
 
     // 首次运行才写注册表/快捷方式
     QTimer::singleShot(0, &application, [] { WindowsAppIdentity::ensureShellIntegration(); });

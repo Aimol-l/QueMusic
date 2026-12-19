@@ -14,6 +14,7 @@
 #include <QPointer>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 
 class AccountManager;
@@ -50,6 +51,10 @@ private:
     void initTray();
     void initMediaSession();
     void initGlobalShortcuts();
+    // 轻量程度=高的换血路径：AppUiClosing 时拉起 --ui-prewarm 预热替补
+    void spawnPrewarmUi();
+    // showUi / spawnPrewarmUi 共用的 startDetached 封装（环境清理 + Windows 前台资格转授）
+    void launchUiProcess(const QStringList &extraArgs);
     void saveLastSong();
     void playStartupFile(const QString &startupFile);
     void handleAppHello(QLocalSocket *client, qint64 id, const QCborMap &params);

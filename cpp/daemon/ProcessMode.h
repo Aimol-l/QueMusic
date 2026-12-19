@@ -50,6 +50,9 @@ struct LaunchOptions
     bool singleProcess = false;
     bool daemon = false;
     bool ui = false;
+    // 预热替补模式（轻量程度=高的换血路径）：完成 IPC 握手与快照水合后不建主窗口，
+    // 撤 Dock 图标待命（App::enterPrewarmIdle），被唤起走 AppRaise → showMainWindow
+    bool uiPrewarm = false;
     QString startupFile;
 };
 
@@ -72,6 +75,8 @@ inline LaunchOptions parseLaunchOptions(int argc, char *argv[])
             opts.daemon = true;
         } else if (qstrcmp(argv[i], "--ui") == 0) {
             opts.ui = true;
+        } else if (qstrcmp(argv[i], "--ui-prewarm") == 0) {
+            opts.uiPrewarm = true;
         } else {
             const QString arg = QString::fromLocal8Bit(argv[i]).trimmed();
             if (!arg.isEmpty() && !arg.startsWith(QLatin1Char('-')) && opts.startupFile.isEmpty())
