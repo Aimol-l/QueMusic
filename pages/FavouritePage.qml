@@ -25,6 +25,7 @@ Item {
         model: FavoritePlaylists
         options: favouritePage.favSortOptions
         nameRole: "title"
+        persistKey: "favorite/list"
     }
 
     // 打开收藏夹：切到该夹歌曲并滑出歌曲窗口
@@ -584,6 +585,7 @@ Item {
                 model: FavoriteSongs
                 options: favouritePage.favSortOptions
                 nameRole: "title"
+                persistKey: "favorite/songs"
             }
 
             // 全部加入播放列表，play=true 时立即播放

@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Templates
 import QtQuick.Dialogs
 import Qt.labs.folderlistmodel
+import QtCore
 import QueMusic 1.0
 Item {
     id: filePage
@@ -29,6 +30,19 @@ Item {
             if (localSortOptions[i].field === localSortField && localSortOptions[i].desc === localSortReversed) return i
         return 0
     }
+    // 文件夹浏览的排序走 LocalMusicScanner 而非 QSortModel，单独持久化到同一套 Sort 配置
+    Settings {
+        id: localSortPrefs
+        category: "Sort/file/folder"
+        property int field: FolderListModel.Unsorted
+        property bool desc: false
+    }
+    Component.onCompleted: {
+        localSortField = localSortPrefs.field
+        localSortReversed = localSortPrefs.desc
+    }
+    onLocalSortFieldChanged: localSortPrefs.field = localSortField
+    onLocalSortReversedChanged: localSortPrefs.desc = localSortReversed
     // 右键当前行：由 delegate 在弹菜单前写入，避免按 index 反查排序代理
     property var menuRow: ({})
 
@@ -1048,6 +1062,7 @@ Item {
                     { label: "文件名 Z→A", mode: 1, desc: true }
                 ]
                 nameRole: "name"
+                persistKey: "file/songs"
             }
 
             QSortModel {
@@ -1055,6 +1070,7 @@ Item {
                 model: Songs.searchResults
                 options: songSort.options
                 nameRole: "name"
+                persistKey: "file/songs"
             }
 
             // 顶栏

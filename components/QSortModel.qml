@@ -3,6 +3,7 @@
 //
 import QtQuick
 import QtQml.Models
+import QtCore
 
 // 排序代理：mode 0 源模型自然顺序（免排序） 1 名称 2 歌手 3 时长，方向由 sortDesc 决定
 SortFilterProxyModel {
@@ -12,6 +13,15 @@ SortFilterProxyModel {
     property list<var> options: []       // [{label, mode, desc}]，供菜单展示与回显
     property string nameRole: "name"
     property string artistRole: "artist"
+    // 非空时把 sortMode/sortDesc 记进配置、启动自动恢复，如 "favorite/songs"
+    property string persistKey: ""
+
+    // 代理模型不是 Item，Settings 需挂到属性上
+    property var sortPrefs: Settings {
+        category: "Sort/" + root.persistKey
+        property int mode: 0
+        property bool desc: false
+    }
     // 以 var 持有源模型，才能探测它的取行接口
     readonly property var sourceModel: root.model
 
@@ -49,8 +59,24 @@ SortFilterProxyModel {
             sortOrder: root.orderFor(false)
         }
     ]
-    onSortModeChanged: root.invalidateSorter()
-    onSortDescChanged: root.invalidateSorter()
+    onSortModeChanged: {
+        root.invalidateSorter()
+        if (root.persistKey !== "")
+            sortPrefs.mode = root.sortMode
+    }
+    onSortDescChanged: {
+        root.invalidateSorter()
+        if (root.persistKey !== "")
+            sortPrefs.desc = root.sortDesc
+    }
+
+    // Settings 构造时已读入上次的选择，这里赋回代理属性，触发重排序与菜单回显
+    Component.onCompleted: {
+        if (root.persistKey === "")
+            return
+        root.sortMode = sortPrefs.mode
+        root.sortDesc = sortPrefs.desc
+    }
 
     // 行取值：Favorites / SongModel 用 get(row)，SearchResultModel 用 getRow(row)
     function get(i: int): var {
