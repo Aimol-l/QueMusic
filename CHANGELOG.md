@@ -5,6 +5,15 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 🏗️ 构建
+- 新增 Arch Linux 原生包 CI（`.github/workflows/build-arch.yml`）：在 Arch 容器内以
+  `packaging/arch/PKGBUILD` 构建 `quemusic` 包，产出 x86_64 与 aarch64 两种
+  `.pkg.tar.zst`，推 tag 时挂到 Release，并纳入 `release.yml` 一键发布流程；
+  构建脚本 `packaging/arch/ci-build.sh` 同时做 `namcap` 检查、包结构与架构校验、
+  `pacman -U` 安装与启动冒烟
+
 ## [0.9.3] - 2026-12-19
 
 ### ⚠️ 行为变更
